@@ -58,7 +58,6 @@ class App:
             resolver.add_remap(os.path.join(world_dir, "alteraeon", "sounds"), cfg["sounds_dir"])
         audio = AudioEngine(resolver, buffer=int(cfg.get("audio_buffer", 2048)))
         self.host = Host(mz, world_dir, os.path.join(world_dir, "plugins", "state"), audio)
-        self.host.resolver = resolver
         self.mcl = self._find_world(world_dir)
         self.telnet: TelnetClient | None = None
         self.prompt_spoken = ""

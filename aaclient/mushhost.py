@@ -418,9 +418,10 @@ class Host:
         self.app_dir = os.path.abspath(app_dir).rstrip("/") + "/"
         self.world_dir = os.path.abspath(world_dir).rstrip("/") + "/"
         self.state_dir = os.path.abspath(state_dir).rstrip("/") + "/"
-        self.resolver = PathResolver()
+        # One resolver for scripts and sound alike, so the SD-card redirect
+        # applies to playing a sound as well as to checking that it exists.
+        self.resolver = audio.resolver if audio else PathResolver()
         self.audio = audio or AudioEngine(self.resolver)
-        self.audio.resolver = self.resolver
         self.world_id = world_id or uuid.uuid4().hex[:24]
         self.world_info: dict = {}
         self.world_name = "world"
