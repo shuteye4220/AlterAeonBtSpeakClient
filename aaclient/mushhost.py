@@ -591,7 +591,7 @@ class Host:
             for p in list(self.plugins):
                 if not p.enabled:
                     continue
-                omit |= self._match_triggers(p, line, deferred)
+                omit |= self._match_triggers(p, line, deferred, styles)
         if not omit:
             self.display(line, "mud")
             for p in self.plugins:
@@ -605,7 +605,7 @@ class Host:
         for action in deferred:
             self._run_deferred(*action, styles=styles)
 
-    def _match_triggers(self, p: Plugin, line: str, deferred: list) -> bool:
+    def _match_triggers(self, p: Plugin, line: str, deferred: list, styles=()) -> bool:
         omit = False
         for t in p.sorted_triggers():
             if not t.d.get("enabled"):
@@ -626,6 +626,8 @@ class Host:
                 if st == 14:
                     deferred.append(("send", p, t, text_to_send, st, line, w))
                 else:
+                    if st == 12:
+                        self._set_trigger_styles(p, styles)
                     self.send_to(p, st, text_to_send, f"Trigger: {t.name or t.d.get('match')}")
             if t.d.get("sound"):
                 self.api_sound(p, t.d["sound"])
@@ -640,6 +642,7 @@ class Host:
 
     def _run_deferred(self, kind, p, t, text, st, line, w, styles=()):
         if kind == "send":
+            self._set_trigger_styles(p, styles)
             self.send_to(p, st, text, f"Trigger: {t.name or t.d.get('match')}")
             return
         fn = p.find_function(t.d["script"])
@@ -651,6 +654,12 @@ class Host:
             fn(t.name, line, p.wildcard_table(w), p.lua.table_from(list(styles), recursive=True))
         except Exception as e:
             self.script_error(p, t.d["script"], e)
+
+    @staticmethod
+    def _set_trigger_styles(p: Plugin, styles):
+        """MUSHclient gives a trigger's send-to-script code the line's style runs
+        in the global TriggerStyleRuns."""
+        p.lua.globals()["TriggerStyleRuns"] = p.lua.table_from(list(styles), recursive=True)
 
     @staticmethod
     def _delete_item(table: OrderedDict, item):
@@ -1415,6 +1424,34 @@ class Host:
         api["TranslateDebug"] = lambda *a: 0
         api["Debug"] = lambda *a: ""
         api["Speak"] = lambda text: host.on_speak(lua_str(text), False)
+
+        @reg
+        def Replace(source, search, replacement, multiple=True):
+            source, search = lua_str(source), lua_str(search)
+            if not search:
+                return source
+            return source.replace(search, lua_str(replacement), -1 if truthy(multiple) else 1)
+
+        _ansi = [0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0]
+        _bold = [0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF]
+        api["GetNormalColour"] = lambda n: _ansi[(int(n) - 1) % 8] if n else 0
+        api["GetBoldColour"] = lambda n: _bold[(int(n) - 1) % 8] if n else 0
+        api["AdjustColour"] = lambda c, method=0: c
+        api["PickColour"] = lambda *a: -1
+        api["DoCommand"] = lambda *a: E_OK     # menu commands (Preferences...) have no screen here
+        api["SetCursor"] = lambda *a: E_OK
+        # Miniwindows draw graphics nobody here can see; accept and ignore.
+        for _w in ("WindowCreate", "WindowShow", "WindowDelete", "WindowPosition", "WindowResize",
+                   "WindowRectOp", "WindowCircleOp", "WindowLine", "WindowText", "WindowFont",
+                   "WindowAddHotspot", "WindowDeleteHotspot", "WindowDragHandler",
+                   "WindowScrollwheelHandler", "WindowHotspotTooltip", "WindowGradient",
+                   "WindowPolygon", "WindowBlendImage", "WindowImageFromWindow", "WindowLoadImage",
+                   "WindowDrawImage", "WindowSetZOrder", "WindowMoveHotspot", "WindowMenu"):
+            api.setdefault(_w, lambda *a: E_OK)
+        api["WindowInfo"] = lambda *a: None
+        api["WindowFontInfo"] = lambda *a: None
+        api["WindowTextWidth"] = lambda win, font, text, *a: len(lua_str(text)) * 8
+        api["WindowList"] = lambda: None
 
         for k, fn in api.items():
             g[k] = fn
