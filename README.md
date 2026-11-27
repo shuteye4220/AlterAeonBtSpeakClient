@@ -14,15 +14,49 @@ That's all. The installer sets up Python, writes `config.json`, downloads
 MUSH-Z's scripts from the Mush-Z server into `mushz` and its sound pack
 (about 600 MB) onto the SD card as `/media/sdcard/part1/alteraeon-sounds`,
 and adds "Alter Aeon" to the User Menu. A fresh MUSH-Z starts with default
-settings; set up macros and options in the game as usual.
-
-To keep your Windows settings instead, copy your MUSH-Z folder in as `mushz`
-before running the installer (the sounds folder can be left out). Its world
-file, settings and macros are used, and only missing files are downloaded.
+settings; set up macros and options in the game as usual, or bring your
+Windows ones across (next section).
 
 If the download is interrupted, `./run.sh --update` picks up where it stopped.
 Sounds you already copied to the card are checked rather than downloaded again.
 `SKIP_DOWNLOAD=1 ./install.sh` skips the download.
+
+## Bringing your Windows MUSH-Z settings across (optional)
+
+If you already play with MUSH-Z on Windows, you can keep your macros, filters,
+character list, volumes and other options. Everything MUSH-Z needs otherwise
+comes from the Mush-Z server, so only a handful of small files need copying.
+
+What to copy, from your Windows MUSH-Z folder into `~/alteraeon/mushz` on the
+BTSpeak, keeping the same folder structure:
+
+| From the Windows MUSH-Z folder | Holds |
+|---|---|
+| `worlds\alteraeon\alter_aeon.mcl` | The world file |
+| `worlds\alteraeon\settings\` (whole folder) | MUSH-Z settings, macros, filters, character list, counters |
+| `worlds\plugins\state\` (whole folder) | Saved plugin settings such as volume and channel history |
+| `update_exclude.lst` | Only if you listed files there that you don't want updated |
+
+Copy the world file and the `state` folder together: the saved plugin
+settings are matched to the world file's ID. The Windows-only plugins your
+world file mentions (speech, Winamp and the like) are skipped automatically.
+The sounds folder isn't needed; the installer downloads the sounds.
+
+When to copy: after `git clone` (cloning needs an empty `~/alteraeon`) and
+before `./install.sh`. You can also copy them later, with Alter Aeon closed:
+MUSH-Z saves its settings when it quits and would write over the copies.
+
+One way to copy, from PowerShell on Windows, inside your MUSH-Z folder
+(replace `BTSPEAK` with the BTSpeak's address, e.g. `192.168.1.50`):
+
+    ssh pi@BTSPEAK "mkdir -p ~/alteraeon/mushz/worlds/alteraeon ~/alteraeon/mushz/worlds/plugins"
+    scp worlds\alteraeon\alter_aeon.mcl pi@BTSPEAK:alteraeon/mushz/worlds/alteraeon/
+    scp -r worlds\alteraeon\settings pi@BTSPEAK:alteraeon/mushz/worlds/alteraeon/
+    scp -r worlds\plugins\state pi@BTSPEAK:alteraeon/mushz/worlds/plugins/
+
+Copying the whole MUSH-Z folder in as `~/alteraeon/mushz` works too (leave
+the sounds out to save space). The installer then uses it as it is and only
+downloads what's missing or newer.
 
 ## Keys on the BTSpeak
 
@@ -49,6 +83,8 @@ Typing a command cuts off any speech still queued.
     ./run.sh --ui console
 
 `/quit` exits, `/connect` reconnects, `/update` checks for sound updates.
+MUSH-Z downloads into `mushz` next to `run.sh` on first start; Windows
+settings can be brought across the same way as on the BTSpeak.
 
 ## config.json
 
