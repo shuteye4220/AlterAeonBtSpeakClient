@@ -76,6 +76,46 @@ class GameDialog(dialogs.InputDialog):
         self.refresh_interval = 1
         self.exit_condition = ui.poll
 
+    # -- passwords -------------------------------------------------------
+    def set_password_mode(self, on: bool):
+        """The game turned echo off (password) or back on.
+
+        Like a real BTSpeak password field: typed in computer braille so contractions
+        can't change the characters, and never added to command history.
+        """
+        if on == self.password_field:
+            return
+        self.password_field = self.password = on
+        if on:
+            self._grade_before_password = self.input_grade
+            if self.input_grade == 2:
+                self._quiet_grade(0)
+        elif getattr(self, "_grade_before_password", None) == 2 and self.input_grade == 0:
+            self._quiet_grade(2)
+        self.update_content()
+
+    def _quiet_grade(self, grade: int):
+        """Switch input grade without announcing it or saving it as the user's choice."""
+        try:
+            if self.field:
+                if grade == 0:
+                    tr = dialogs.braille.translateBrailleToText(self.field, cursor=self.cursor())
+                    self.field = tr.text
+                else:
+                    tr = dialogs.braille.translateTextToBraille(self.field, cursor=self.cursor())
+                    self.field = tr.braille
+            self.input_grade = grade
+            host.setInputBrailleTable(dialogs.settings.getValue("computer-braille-table") if grade == 0
+                                      else dialogs.LITERARY_INPUT_TABLE)
+        except Exception:
+            log.exception("switching braille grade for password entry")
+
+    def say_char(self, codepoint, *args, **kwargs):
+        if self.password and codepoint:
+            host.say(gettext("star"), immediate=True)   # not the braille reading of "*"
+            return
+        super().say_char(codepoint, *args, **kwargs)
+
     def _init_curses(self):
         super()._init_curses()
         # wake several times a second so queued work (paste, password mode, quit) is picked up
@@ -218,8 +258,7 @@ class BTSpeakUI:
             finally:
                 done["event"].set()
         if d is not None and d.password_field != self.hidden:
-            d.password_field = d.password = self.hidden
-            d.update_content()
+            d.set_password_mode(self.hidden)
         return bool(self.app and self.app.quitting)
 
     def _in_ui(self, fn, *args, timeout: float = 600):

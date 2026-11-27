@@ -47,6 +47,93 @@ _PCRE_FIXES = [
 ]
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
+
+# MUSHclient's default ANSI palette, as BGR integers (0x00BBGGRR) like its colour values.
+_ANSI_NORMAL = [0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0]
+_ANSI_BOLD = [0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF]
+_DEFAULT_FG, _DEFAULT_BG = 0xC0C0C0, 0x000000
+
+
+def _xterm256(n: int) -> int:
+    if n < 8:
+        return _ANSI_NORMAL[n]
+    if n < 16:
+        return _ANSI_BOLD[n - 8]
+    if n < 232:
+        n -= 16
+        r, g, b = (n // 36) % 6, (n // 6) % 6, n % 6
+        conv = [0, 95, 135, 175, 215, 255]
+        return conv[r] | conv[g] << 8 | conv[b] << 16
+    v = 8 + (n - 232) * 10
+    return v | v << 8 | v << 16
+
+
+def ansi_styles(raw: str) -> tuple[str, list[dict]]:
+    """Split a line into plain text and MUSHclient-style runs (text, colours, style bits)."""
+    runs: list[dict] = []
+    fg_idx, fg, bg, bold, style = None, _DEFAULT_FG, _DEFAULT_BG, False, 0
+    pos = 0
+
+    def emit(text):
+        if text:
+            colour = _ANSI_BOLD[fg_idx] if (bold and fg_idx is not None) else fg
+            back, front = (colour, bg) if style & 8 else (bg, colour)
+            runs.append({"text": text, "length": len(text), "textcolour": front,
+                         "backcolour": back, "style": style | (1 if bold else 0)})
+
+    for m in _SGR_RE.finditer(raw):
+        emit(ANSI_RE.sub("", raw[pos:m.start()]))
+        pos = m.end()
+        codes = [int(c) if c.isdigit() else 0 for c in (m.group(1) or "0").split(";")]
+        i = 0
+        while i < len(codes):
+            c = codes[i]
+            if c == 0:
+                fg_idx, fg, bg, bold, style = None, _DEFAULT_FG, _DEFAULT_BG, False, 0
+            elif c == 1:
+                bold = True
+            elif c == 22:
+                bold = False
+            elif c == 4:
+                style |= 2
+            elif c == 5:
+                style |= 4
+            elif c == 7:
+                style |= 8
+            elif c in (24, 25, 27):
+                style &= ~{24: 2, 25: 4, 27: 8}[c]
+            elif 30 <= c <= 37:
+                fg_idx, fg = c - 30, _ANSI_NORMAL[c - 30]
+            elif 90 <= c <= 97:
+                fg_idx, fg = None, _ANSI_BOLD[c - 90]
+            elif c == 39:
+                fg_idx, fg = None, _DEFAULT_FG
+            elif 40 <= c <= 47:
+                bg = _ANSI_NORMAL[c - 40]
+            elif 100 <= c <= 107:
+                bg = _ANSI_BOLD[c - 100]
+            elif c == 49:
+                bg = _DEFAULT_BG
+            elif c in (38, 48) and i + 1 < len(codes):
+                val = None
+                if codes[i + 1] == 5 and i + 2 < len(codes):
+                    val, i = _xterm256(codes[i + 2]), i + 2
+                elif codes[i + 1] == 2 and i + 4 < len(codes):
+                    r, g_, b = codes[i + 2:i + 5]
+                    val, i = r | g_ << 8 | b << 16, i + 4
+                if val is not None:
+                    if c == 38:
+                        fg_idx, fg = None, val
+                    else:
+                        bg = val
+            i += 1
+    emit(ANSI_RE.sub("", raw[pos:]))
+    text = "".join(r["text"] for r in runs)
+    if not runs:
+        runs.append({"text": "", "length": 0, "textcolour": _DEFAULT_FG,
+                     "backcolour": _DEFAULT_BG, "style": 0})
+    return text, runs
 
 
 def lua_str(v) -> str:
@@ -484,12 +571,17 @@ class Host:
             self.display(line.rstrip("\r"), "note")
 
     def tell(self, text: str):
+        # A newline inside Tell() ends the line (MUSH-Z's styleNote ends with Tell("\n")).
         self.partial += text
+        while "\n" in self.partial:
+            line, self.partial = self.partial.split("\n", 1)
+            self.display(line.rstrip("\r"), "note")
 
     # ============================================================ input
     def receive_line(self, raw: str):
         """A complete line from the MUD (ANSI still present)."""
-        line = ANSI_RE.sub("", raw).rstrip("\r")
+        line, styles = ansi_styles(raw.rstrip("\r"))
+        line = line.rstrip("\r")
         self.recent_raw.append(line)
         if len(self.recent_raw) > 200:
             del self.recent_raw[:100]
@@ -511,7 +603,7 @@ class Host:
                         except Exception as e:
                             self.script_error(p, "OnPluginScreendraw", e)
         for action in deferred:
-            self._run_deferred(*action)
+            self._run_deferred(*action, styles=styles)
 
     def _match_triggers(self, p: Plugin, line: str, deferred: list) -> bool:
         omit = False
@@ -546,7 +638,7 @@ class Host:
                 break
         return omit
 
-    def _run_deferred(self, kind, p, t, text, st, line, w):
+    def _run_deferred(self, kind, p, t, text, st, line, w, styles=()):
         if kind == "send":
             self.send_to(p, st, text, f"Trigger: {t.name or t.d.get('match')}")
             return
@@ -555,7 +647,8 @@ class Host:
             self.script_error(p, t.d["script"], "trigger script function not found")
             return
         try:
-            fn(t.name, line, p.wildcard_table(w))
+            # MUSHclient passes the line's style runs as a 4th argument
+            fn(t.name, line, p.wildcard_table(w), p.lua.table_from(list(styles), recursive=True))
         except Exception as e:
             self.script_error(p, t.d["script"], e)
 
