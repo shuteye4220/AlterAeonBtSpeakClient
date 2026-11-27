@@ -67,6 +67,7 @@ class GameDialog(dialogs.InputDialog):
             dialogs.MenuCommand("volup", gettext("Volume up"), lambda d: ui.app_execute("volup")),
             dialogs.MenuCommand("voldown", gettext("Volume down"), lambda d: ui.app_execute("voldown")),
             dialogs.MenuCommand("sound", gettext("Sounds on or off"), lambda d: ui.app_execute("voltoggle")),
+            dialogs.MenuCommand("soundtest", gettext("Sound test"), lambda d: ui.app_call("soundtest")),
             dialogs.MenuCommand("update", gettext("Check for sound updates"), lambda d: ui.app_call("update")),
             dialogs.MenuCommand("connect", gettext("Reconnect"), lambda d: ui.app_call("connect")),
             dialogs.MenuCommand("disconnect", gettext("Disconnect"), lambda d: ui.app_call("disconnect")),
@@ -88,6 +89,7 @@ class GameDialog(dialogs.InputDialog):
             return
         self.password_field = self.password = on
         if on:
+            host.say(gettext("password, computer braille"), immediate=False)
             self._grade_before_password = self.input_grade
             if self.input_grade == 2:
                 self._quiet_grade(0)
@@ -96,20 +98,19 @@ class GameDialog(dialogs.InputDialog):
         self.update_content()
 
     def _quiet_grade(self, grade: int):
-        """Switch input grade without announcing it or saving it as the user's choice."""
+        """Switch input grade the way the dialog's own 2-3 / 5-6 chords do, but without
+        saving it as the user's everyday input grade."""
+        chosen = self._grade_chosen
+        self._grade_chosen = True          # a field-only switch, like a real password field
         try:
-            if self.field:
-                if grade == 0:
-                    tr = dialogs.braille.translateBrailleToText(self.field, cursor=self.cursor())
-                    self.field = tr.text
-                else:
-                    tr = dialogs.braille.translateTextToBraille(self.field, cursor=self.cursor())
-                    self.field = tr.braille
-            self.input_grade = grade
-            host.setInputBrailleTable(dialogs.settings.getValue("computer-braille-table") if grade == 0
-                                      else dialogs.LITERARY_INPUT_TABLE)
+            if grade == 0:
+                self._switch_to_computer_braille()
+            else:
+                self._switch_to_literary_braille()
         except Exception:
             log.exception("switching braille grade for password entry")
+        finally:
+            self._grade_chosen = chosen
 
     def say_char(self, codepoint=None, *args, **kwargs):
         # the dialog calls this with no character when echoing a typed key
@@ -315,7 +316,8 @@ class BTSpeakUI:
     def app_call(self, what: str):
         fn = {"connect": lambda: self.app.loop.create_task(self.app.connect()),
               "disconnect": self.app.disconnect,
-              "update": lambda: self.app.loop.create_task(self.app.update_sounds())}[what]
+              "update": lambda: self.app.loop.create_task(self.app.update_sounds()),
+              "soundtest": self.app.sound_test}[what]
         self.app.loop.call_soon_threadsafe(fn)
 
     def quit_from_dialog(self, d):

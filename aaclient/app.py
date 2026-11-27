@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 
 from .audio import AudioEngine, PathResolver
@@ -61,6 +62,9 @@ class App:
         self.mcl = self._find_world(world_dir)
         self.telnet: TelnetClient | None = None
         self.prompt_spoken = ""
+        self.echo_hidden = False      # server turned echo off (telnet)
+        self.prompt_hidden = False    # a "Password:" prompt was seen
+        self.hidden = False
         self.loop: asyncio.AbstractEventLoop | None = None
         self.quitting = False
         h = self.host
@@ -90,7 +94,7 @@ class App:
         host = self.cfg.get("host") or self.host.options.get("site") or "www.alteraeon.com"
         port = int(self.cfg.get("port") or self.host.options.get("port") or 3010)
         self.ui.status(f"Connecting to {host} port {port}")
-        self.telnet = TelnetClient(self._line, self._prompt, self.ui.set_hidden_input, self._closed)
+        self.telnet = TelnetClient(self._line, self._prompt, self._set_echo_hidden, self._closed)
         try:
             await self.telnet.connect(host, port)
         except (OSError, asyncio.TimeoutError) as e:
@@ -103,6 +107,24 @@ class App:
     def disconnect(self):
         if self.telnet:
             self.telnet.close()
+
+    # ---------------------------------------------------------- passwords
+    _PASSWORD_PROMPT = re.compile(r"password\s*[:?>]?\s*$", re.I)
+
+    def _set_echo_hidden(self, hidden: bool):
+        self.echo_hidden = hidden
+        self._update_hidden()
+
+    def _check_password_prompt(self, text: str):
+        if self._PASSWORD_PROMPT.search(text.strip()) and not self.prompt_hidden:
+            self.prompt_hidden = True
+            self._update_hidden()
+
+    def _update_hidden(self):
+        hidden = self.echo_hidden or self.prompt_hidden
+        if hidden != self.hidden:
+            self.hidden = hidden
+            self.ui.set_hidden_input(hidden)
 
     def _closed(self):
         was = self.host.connected
@@ -118,6 +140,7 @@ class App:
 
     def _line(self, raw: str):
         clean = ANSI_RE.sub("", raw)
+        self._check_password_prompt(clean)
         spoken = self.prompt_spoken
         self.prompt_spoken = ""
         self.ui.begin_line_skip(spoken if spoken and clean.startswith(spoken) else "")
@@ -126,11 +149,35 @@ class App:
 
     def _prompt(self, raw: str):
         text = ANSI_RE.sub("", raw)
+        self._check_password_prompt(text)
         if text and text != self.prompt_spoken:
             new = text[len(self.prompt_spoken):] if text.startswith(self.prompt_spoken) else text
             self.prompt_spoken = text
             if new.strip():
                 self.ui.prompt(new)
+
+    # ------------------------------------------------------------ sound test
+    def sound_test(self):
+        a = self.host.audio
+        if not a.ok:
+            self.ui.status(f"Sound isn't working: {a.error or 'no audio device'}. Details are in aaclient.log.")
+            return
+        base = self.host.fixpath(self.host.world_dir + "alteraeon/sounds")
+        sample = None
+        for root, _dirs, files in os.walk(base):
+            for f in sorted(files):
+                if f.lower().endswith((".ogg", ".wav")):
+                    sample = os.path.join(root, f)
+                    break
+            if sample:
+                break
+        if not sample:
+            self.ui.status(f"No sound files found in {base}. Run the update from the menu.")
+            return
+        vid = a.play(sample)
+        self.ui.status(f"Master volume {a.master:.0f}. " + (
+            f"Playing {os.path.basename(sample)}." if vid else
+            f"Couldn't play {os.path.basename(sample)}; see aaclient.log."))
 
     # ------------------------------------------------------------ updates
     async def update_sounds(self):
@@ -158,8 +205,19 @@ class App:
     # ------------------------------------------------------------ main
     def command(self, text: str):
         """Called on the loop thread for every line the user enters."""
+        if self.hidden:
+            # A password goes straight to the game: no aliases, no plugins,
+            # no repeat-last-command, no log.
+            if self.telnet:
+                self.telnet.send_line(text)
+            self.prompt_hidden = False
+            self._update_hidden()
+            return
         if text.strip().lower() in ("/quit", "/exit"):
             self.quitting = True
+            return
+        if text.strip().lower() == "/soundtest":
+            self.sound_test()
             return
         if text.strip().lower() == "/update":
             self.loop.create_task(self.update_sounds())
@@ -184,6 +242,8 @@ class App:
         self.ui.attach(self)
         self.host.load_world(self.mcl, os.path.join(os.path.dirname(os.path.dirname(self.mcl)), "plugins"),
                              set(self.cfg.get("skip_plugins", [])))
+        if not self.host.audio.ok:
+            self.ui.status(f"Sound isn't working: {self.host.audio.error or 'no audio device'}.")
         if self.cfg.get("update_on_start"):
             self.loop.create_task(self.update_sounds())
         await self.connect()

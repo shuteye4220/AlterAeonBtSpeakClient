@@ -111,30 +111,56 @@ class AudioEngine:
         self._cache: OrderedDict[tuple, object] = OrderedDict()
         self._cache_bytes = 0
         self.ok = False
-        try:
-            os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-            # Same choice BTTown makes on the BTSpeak's Raspberry Pi
+        self.error = ""
+        self._missing_logged: set[str] = set()
+        os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        for driver in self._driver_candidates():
+            if driver:
+                os.environ["SDL_AUDIODRIVER"] = driver
             try:
-                with open("/proc/device-tree/model", encoding="ascii", errors="ignore") as f:
-                    if "Raspberry Pi" in f.read():
-                        os.environ.setdefault("SDL_AUDIODRIVER", "alsa")
-            except OSError:
-                pass
-            import pygame
-            self.pg = pygame
-            pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=buffer)
-            pygame.mixer.init()
-            pygame.mixer.set_num_channels(channels)
-            self.freq, _fmt, self.nch = pygame.mixer.get_init()
-            self.ok = True
-        except Exception as e:  # no sound device: keep running silently
-            log.error("audio init failed: %s", e)
+                import pygame
+                self.pg = pygame
+                pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=buffer)
+                pygame.mixer.init()
+                pygame.mixer.set_num_channels(channels)
+                self.freq, _fmt, self.nch = pygame.mixer.get_init()
+                self.ok = True
+                self.error = ""
+                log.info("audio ready: driver %s, %d Hz, %d channels, buffer %d, uid %d",
+                         driver or "default", self.freq, self.nch, buffer, os.getuid())
+                break
+            except Exception as e:
+                self.error = f"{driver or 'default'}: {e}"
+                log.warning("audio driver %s failed (uid %d): %s", driver or "default", os.getuid(), e)
+                try:
+                    self.pg.mixer.quit()
+                except Exception:
+                    pass
+        if not self.ok:
+            log.error("no audio driver worked; last error %s", self.error)
         try:
             import numpy
             self.np = numpy
         except ImportError:
             self.np = None
             log.warning("numpy missing: pitch changes disabled")
+
+    @staticmethod
+    def _driver_candidates() -> list[str]:
+        """SDL audio drivers to try, best first."""
+        if os.environ.get("SDL_AUDIODRIVER"):
+            return [os.environ["SDL_AUDIODRIVER"]]
+        if os.environ.get("PULSE_SERVER"):
+            # run.sh found the user's PipeWire/PulseAudio session (we're root)
+            return ["pulseaudio", "pipewire", "alsa"]
+        pi = False
+        try:
+            with open("/proc/device-tree/model", encoding="ascii", errors="ignore") as f:
+                pi = "Raspberry Pi" in f.read()
+        except OSError:
+            pass
+        # BTTown uses ALSA on the BTSpeak's Raspberry Pi
+        return ["alsa", "pulseaudio", "pipewire"] if pi else [""]
 
     # -- loading -------------------------------------------------------
     def _load(self, path: str, rate: float = 1.0):
@@ -217,7 +243,9 @@ class AudioEngine:
             return 0
         path = self.resolver.resolve(str(file or ""))
         if not path:
-            log.debug("sound not found: %s", file)
+            if len(self._missing_logged) < 50 and file not in self._missing_logged:
+                self._missing_logged.add(file)
+                log.warning("sound not found: %s", file)
             return 0
         vid = self._next_id
         self._next_id += 1
