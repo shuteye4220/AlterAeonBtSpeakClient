@@ -24,6 +24,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from gettext import gettext
 
 from BTSpeak import dialogs, host
@@ -110,8 +111,9 @@ class GameDialog(dialogs.InputDialog):
         except Exception:
             log.exception("switching braille grade for password entry")
 
-    def say_char(self, codepoint, *args, **kwargs):
-        if self.password and codepoint:
+    def say_char(self, codepoint=None, *args, **kwargs):
+        # the dialog calls this with no character when echoing a typed key
+        if self.password:
             host.say(gettext("star"), immediate=True)   # not the braille reading of "*"
             return
         super().say_char(codepoint, *args, **kwargs)
@@ -149,7 +151,19 @@ class GameDialog(dialogs.InputDialog):
         return self.ui.review_bottom()
 
     def on_LineRead(self) -> bool:
+        if self.first_time:
+            # the dialog reads its (empty) prompt when it opens; stay quiet and live
+            return True
         return self.ui.review(0)
+
+    # Tab and Shift+Tab would submit and close the line, ending the game.
+    def on_Tab(self) -> bool:
+        host.playRejectedAction()
+        return True
+
+    def on_ShiftTab(self) -> bool:
+        host.playRejectedAction()
+        return True
 
     # Dot-3 / dot-6 chords: character, dot-2 / dot-5 chords: word, and the
     # 3-6 / 2-5 chords read them. With an empty input line (or while reviewing)
@@ -234,11 +248,23 @@ class BTSpeakUI:
         self._thread.start()
 
     def _run_dialog(self):
+        # A bug in a key handler shouldn't throw the player out of the game:
+        # log it, say so, and reopen the input line (a few times at most).
+        failures = 0
         try:
-            self.dialog = GameDialog(self)
-            self.dialog.run()
-        except Exception:
-            log.exception("game dialog failed")
+            while not self.app.quitting:
+                try:
+                    self.dialog = GameDialog(self)
+                    self.dialog.run()
+                    break                       # closed normally (quit)
+                except Exception:
+                    log.exception("game dialog failed")
+                    failures += 1
+                    if failures > 5:
+                        break
+                    host.say(gettext("Alter Aeon hit an error; details are in aaclient.log."),
+                             immediate=True)
+                    time.sleep(0.5)
         finally:
             self.app.loop.call_soon_threadsafe(setattr, self.app, "quitting", True)
 
@@ -312,6 +338,10 @@ class BTSpeakUI:
     def review(self, step: int) -> bool:
         if not self.lines:
             host.playRejectedAction()
+            return True
+        if step == 0 and self.review_pos is None:
+            # C-chord while following live output: read the newest line, stay live
+            host.say_brl(self.lines[-1] or gettext("blank"), immediate=True)
             return True
         pos = len(self.lines) - 1 if self.review_pos is None else self.review_pos
         new = pos + step
