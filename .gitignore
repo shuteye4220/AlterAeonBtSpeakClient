@@ -1,0 +1,7 @@
+# local setup, not for the repo
+venv/
+config.json
+mushz/
+__pycache__/
+*.pyc
+*.log
