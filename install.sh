@@ -19,13 +19,8 @@ fi
 say() { echo "$*"; }
 
 if [ ! -d "$MUSHZ/lua/mushz" ]; then
-    say "MUSH-Z not found at $MUSHZ. Copy your MUSH-Z folder there, or give its path."
-    exit 1
-fi
-MCL=$(find "$MUSHZ/worlds" -iname alter_aeon.mcl | head -1)
-if [ -z "$MCL" ]; then
-    say "alter_aeon.mcl not found under $MUSHZ/worlds."
-    exit 1
+    say "No MUSH-Z folder at $MUSHZ, so a fresh copy will be downloaded."
+    mkdir -p "$MUSHZ"
 fi
 
 say "Creating Python environment."
@@ -50,9 +45,9 @@ PY
 fi
 chmod +x run.sh
 
-# Fetch the sound pack (and any newer MUSH-Z files) straight from the Mush-Z
-# server. About 600 MB the first time; run again to resume if it's interrupted.
-if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
+# Fetch MUSH-Z's scripts and sound pack (or just what's new) straight from the
+# Mush-Z server. About 650 MB the first time; run again to resume if interrupted.
+if [ ! -d "$MUSHZ/lua/mushz" ] || [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
     say "Downloading Mush-Z sounds and updates. This can take a while the first time."
     ./run.sh --update || say "Some files didn't download. Run ./run.sh --update to try again."
 fi

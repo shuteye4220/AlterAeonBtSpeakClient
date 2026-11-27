@@ -31,7 +31,8 @@ HEADER = [
 ]
 # Windows programs and libraries are no use here.
 SKIP_PATTERNS = ["*.exe", "*.dll", "*.lib", "*.hlp", "*.cnt", "*.fon", "*.ico", "*.pyc",
-                 "*.chm", "update_manifest.lst", "update_exclude.lst", "unins*"]
+                 "*.chm", "*.mdb", "update_manifest.lst", "update_exclude.lst", "unins*",
+                 "docs/*", "fonts/*", "jfw/*", "mushNVDA/*"]
 MAX_FILE = 200 * 1024 * 1024
 MAX_LIST = 32 * 1024 * 1024
 

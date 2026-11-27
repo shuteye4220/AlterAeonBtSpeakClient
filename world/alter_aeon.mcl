@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+<!DOCTYPE muclient>
+<!-- Default Alter Aeon world for the Linux/BTSpeak client.
+     MUSH-Z's own installer creates this file on Windows; the update server
+     doesn't carry it, so this copy is used when there is no MUSH-Z folder yet. -->
+<muclient>
+<world
+   name="alter aeon"
+   id="5a1e7a3c0b9d4e2f8c6a1b0d"
+   site="www.alteraeon.com"
+   port="3010"
+   command_stack_character=";"
+   enable_command_stack="y"
+   speed_walk_prefix="."
+   enable_speed_walk="y"
+   enable_aliases="y"
+   enable_timers="y"
+   enable_triggers="y"
+   enable_scripts="y"
+   script_language="Lua"
+   convert_ga_to_newline="y"
+  >
+</world>
+
+<variables>
+  <variable name="is_sighted">0</variable>
+  <variable name="ticksounds">0</variable>
+</variables>
+
+<!-- The plugins MUSH-Z loads on Windows, minus the Windows-only speech,
+     Winamp and window helpers this client replaces. -->
+<include name="Repeat_Command.xml" plugin="y" />
+<include name="Omit_Blank_Lines.xml" plugin="y" />
+<include name="LuaAudio.xml" plugin="y" />
+<include name="channel_history.xml" plugin="y" />
+<include name="auto_retyping.xml" plugin="y" />
+<include name="AlterAeon.xml" plugin="y" />
+</muclient>

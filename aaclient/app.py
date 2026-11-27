@@ -199,6 +199,38 @@ class App:
         self.host.close()
 
 
+WORLD_TEMPLATE = os.path.join(HERE, "world", "alter_aeon.mcl")
+
+
+def _announce(msg: str):
+    print(msg, flush=True)
+    try:
+        from BTSpeak import host as bt_host
+        bt_host.say_brl(msg)
+    except Exception:
+        pass
+
+
+def ensure_mushz(cfg: dict) -> bool:
+    """Make sure there is a runnable MUSH-Z: download it if absent, add a world file.
+
+    Returns False if the scripts are still missing (no network on first run).
+    """
+    mz = os.path.abspath(cfg["mushz_dir"])
+    for sub in ("worlds/alteraeon/settings", "worlds/plugins/state", "sounds/alteraeon/msp",
+                "sounds/alteraeon/custom", "logs"):
+        os.makedirs(os.path.join(mz, sub), exist_ok=True)
+    if not os.path.exists(os.path.join(mz, "lua", "mushz", "start.lua")):
+        _announce("Downloading Mush-Z for the first time. This takes a while.")
+        update_only(cfg)
+    have_world = any(f.lower() == "alter_aeon.mcl"
+                     for _r, _d, files in os.walk(os.path.join(mz, "worlds")) for f in files)
+    if not have_world:
+        import shutil
+        shutil.copy(WORLD_TEMPLATE, os.path.join(mz, "worlds", "alteraeon", "alter_aeon.mcl"))
+    return os.path.exists(os.path.join(mz, "lua", "mushz", "start.lua"))
+
+
 def update_only(cfg: dict) -> int:
     """Fetch everything the MUSH-Z update list has that this install lacks."""
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -209,9 +241,9 @@ def update_only(cfg: dict) -> int:
         resolver.add_remap(os.path.join(mz, "worlds", "alteraeon", "sounds"), cfg["sounds_dir"])
     upd = Updater(mz, resolver, cfg["update_server"], cfg.get("update_root", ""), cfg["update_list"])
     upd.report_every = 250
-    print("Checking for Mush-Z updates.", flush=True)
+    _announce("Checking for Mush-Z updates.")
     try:
-        ok, failed = upd.run(lambda msg: print(msg, flush=True))
+        ok, failed = upd.run(_announce)
     except Exception as e:
         print(f"Unable to contact the update server: {e}", flush=True)
         return 1
@@ -227,7 +259,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     if args.update:
-        return update_only(cfg)
+        os.makedirs(cfg["mushz_dir"], exist_ok=True)
+        code = update_only(cfg)
+        ensure_mushz(cfg)
+        return code
+    if not ensure_mushz(cfg):
+        _announce("Mush-Z couldn't be downloaded. Check the network connection and try again.")
+        return 1
     if args.ui:
         cfg["ui"] = args.ui
     os.makedirs(os.path.dirname(cfg["log_file"]), exist_ok=True)
