@@ -6,13 +6,17 @@ box it runs in a terminal (Orca reads it).
 
 ## BTSpeak setup
 
-1. Copy this `aaclient` folder to the BTSpeak, e.g. `/home/pi/alteraeon`.
-2. Copy your MUSH-Z folder into it as `mushz`. The sounds can stay out of it:
-   copy the contents of MUSH-Z's `worlds/alteraeon/sounds` folder onto the SD
-   card as `alteraeon-sounds` (on Windows with the card in a reader, or over
-   scp to `/media/sdcard/part1/alteraeon-sounds`).
+1. `git clone https://github.com/shuteye4220/AlterAeonBtSpeakClient ~/alteraeon`
+2. Copy your MUSH-Z folder into it as `mushz`, leaving out
+   `worlds/alteraeon/sounds` (it's big, and the installer downloads it).
 3. Run `./install.sh` in the `alteraeon` folder. It sets up Python, writes
-   `config.json`, and adds "Alter Aeon" to the User Menu.
+   `config.json`, downloads the sound pack (about 600 MB) from the Mush-Z
+   server onto the SD card as `/media/sdcard/part1/alteraeon-sounds`, and adds
+   "Alter Aeon" to the User Menu.
+
+If the download is interrupted, `./run.sh --update` picks up where it stopped.
+Sounds you already copied to the card are checked rather than downloaded again.
+`SKIP_DOWNLOAD=1 ./install.sh` skips the download.
 
 ## Keys on the BTSpeak
 

@@ -77,6 +77,7 @@ class Updater:
         self.list_name = list_name.strip().lstrip("/")
         self.allowed = [h.lower() for h in (allowed_hosts or [self.server])]
         self.manifest_path = os.path.join(self.dir, "update_manifest.lst")
+        self.report_every = 25
 
     # ---------------------------------------------------------------- urls
     def _url(self, rel: str) -> str:
@@ -155,8 +156,18 @@ class Updater:
                 log.warning("refusing unsafe path from update list: %r", rel)
                 continue
             have = local.get(rel)
-            if have == (h, size) and os.path.exists(tgt) and os.path.getsize(tgt) == size:
+            exists = os.path.exists(tgt) and os.path.getsize(tgt) == size
+            if exists and have == (h, size):
                 continue
+            # A file copied over by hand but missing from the manifest: check it
+            # rather than download it again.
+            if exists and have is None:
+                try:
+                    if file_hash(tgt) == h:
+                        local[rel] = (h, size)
+                        continue
+                except OSError:
+                    pass
             todo.append((rel, h, size, tgt))
         return todo
 
@@ -186,11 +197,16 @@ class Updater:
     def run(self, report: Callable[[str], None]) -> tuple[int, int]:
         remote = self.remote_list()
         local = self.local_manifest()
+        known = dict(local)
         todo = self.plan(remote, local, self.excludes())
+        if local != known:
+            self.save_manifest(local)     # files found already in place, now recorded
         if not todo:
             report("Everything appears to be up to date already.")
             return 0, 0
-        report("One file to update." if len(todo) == 1 else f"{len(todo)} files to update.")
+        total_mb = sum(t[2] for t in todo) / 1e6
+        report(("One file to update" if len(todo) == 1 else f"{len(todo)} files to update")
+               + (f", {total_mb:.0f} megabytes." if total_mb >= 1 else "."))
         ok = failed = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futs = {pool.submit(self.fetch_one, *t): t for t in todo}
@@ -207,8 +223,9 @@ class Updater:
                 else:
                     failed += 1
                 if (ok + failed) % 25 == 0:
+                    self.save_manifest(local)     # an interrupted download resumes from here
+                if (ok + failed) % self.report_every == 0:
                     report(f"{ok + failed} of {len(todo)} files done.")
-                    self.save_manifest(local)
         self.save_manifest(local)
         report(f"{ok} of {len(todo)} files successfully updated."
                + (f" {failed} failed; they will be tried again next time." if failed else ""))

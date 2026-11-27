@@ -199,12 +199,35 @@ class App:
         self.host.close()
 
 
+def update_only(cfg: dict) -> int:
+    """Fetch everything the MUSH-Z update list has that this install lacks."""
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    resolver = PathResolver()
+    mz = os.path.abspath(cfg["mushz_dir"])
+    if cfg.get("sounds_dir"):
+        os.makedirs(cfg["sounds_dir"], exist_ok=True)
+        resolver.add_remap(os.path.join(mz, "worlds", "alteraeon", "sounds"), cfg["sounds_dir"])
+    upd = Updater(mz, resolver, cfg["update_server"], cfg.get("update_root", ""), cfg["update_list"])
+    upd.report_every = 250
+    print("Checking for Mush-Z updates.", flush=True)
+    try:
+        ok, failed = upd.run(lambda msg: print(msg, flush=True))
+    except Exception as e:
+        print(f"Unable to contact the update server: {e}", flush=True)
+        return 1
+    return 1 if failed else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Alter Aeon client running MUSH-Z")
     ap.add_argument("--config", default=os.path.join(HERE, "config.json"))
     ap.add_argument("--ui", choices=["auto", "btspeak", "console"])
+    ap.add_argument("--update", action="store_true",
+                    help="download new and missing MUSH-Z files (sounds included), then exit")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
+    if args.update:
+        return update_only(cfg)
     if args.ui:
         cfg["ui"] = args.ui
     os.makedirs(os.path.dirname(cfg["log_file"]), exist_ok=True)

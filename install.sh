@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 APP="$(pwd)"
 MUSHZ="${1:-$APP/mushz}"
 SOUNDS="${2:-}"
-if [ -z "$SOUNDS" ] && [ -d /media/sdcard/part1/alteraeon-sounds ]; then
+if [ -z "$SOUNDS" ] && [ -d /media/sdcard/part1 ]; then
     SOUNDS=/media/sdcard/part1/alteraeon-sounds
 fi
 
@@ -49,6 +49,13 @@ with open("config.json", "w") as f:
 PY
 fi
 chmod +x run.sh
+
+# Fetch the sound pack (and any newer MUSH-Z files) straight from the Mush-Z
+# server. About 600 MB the first time; run again to resume if it's interrupted.
+if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
+    say "Downloading Mush-Z sounds and updates. This can take a while the first time."
+    ./run.sh --update || say "Some files didn't download. Run ./run.sh --update to try again."
+fi
 
 if python3 -c "import BTSpeak.user_menu" 2>/dev/null; then
     python3 - "$APP/run.sh" <<'PY'
