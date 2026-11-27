@@ -55,8 +55,17 @@ fi
 if python3 -c "import BTSpeak.user_menu" 2>/dev/null; then
     python3 - "$APP/run.sh" <<'PY'
 import sys
-from BTSpeak import user_menu
-print(user_menu.add_item("Alter Aeon", sys.argv[1]))
+from pathlib import Path
+from BTSpeak import script, user_menu
+# The User Menu needs "run <program>". Drop any older Alter Aeon entry
+# (earlier installers wrote the bare path, which the menu ignores).
+menu = Path(script.getUserDirectory()) / "user.menu"
+if menu.exists():
+    lines = menu.read_text(encoding="utf-8").splitlines()
+    kept = [ln for ln in lines if not ln.startswith("Alter Aeon:")]
+    if kept != lines:
+        menu.write_text("\n".join(kept) + "\n", encoding="utf-8")
+print(user_menu.add_item("Alter Aeon", "run " + sys.argv[1]))
 PY
 fi
 say "Done. Start it from the User Menu, or run $APP/run.sh"

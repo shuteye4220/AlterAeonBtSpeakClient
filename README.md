@@ -100,7 +100,7 @@ www.mush-z.com over HTTPS, the same way the Windows launcher does, using its
 `update_manifest.lst` and `update_exclude.lst`. Set `"update_on_start": false`
 to only update from the menu. Raise `audio_buffer` to 4096 if sound crackles.
 
-Log file: `~/.local/state/aaclient/aaclient.log`. Script errors are also announced.
+Log file: `aaclient.log` next to `run.sh`. Script errors are also announced.
 
 ## What's left out, and safety
 

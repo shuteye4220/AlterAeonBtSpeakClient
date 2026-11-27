@@ -28,7 +28,8 @@ DEFAULT_CONFIG = {
                      "plugin_manager", "plugin_tag", "CaptureMudOutput", "output_functions",
                      "tts_NVDA", "tts_sapi", "tts_eci", "tts_sa", "tts_wineyes", "lua_jfw",
                      "prismav_tts"],
-    "log_file": os.path.expanduser("~/.local/state/aaclient/aaclient.log"),
+    # next to run.sh, so it's easy to find whichever user the menu runs it as
+    "log_file": os.path.join(HERE, "aaclient.log"),
     # MUSH-Z's update server, as `mushz_launcher.exe -v` reports it on Windows
     "update_server": "www.mush-z.com",
     "update_root": "/mush",
@@ -268,7 +269,7 @@ def main(argv=None):
         return 1
     if args.ui:
         cfg["ui"] = args.ui
-    os.makedirs(os.path.dirname(cfg["log_file"]), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(cfg["log_file"])), exist_ok=True)
     logging.basicConfig(filename=cfg["log_file"], level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ui_kind = cfg["ui"]
