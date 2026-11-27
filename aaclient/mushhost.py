@@ -82,6 +82,36 @@ def wildcard_to_regex(match: str) -> str:
     return "^" + "".join(out) + "$"
 
 
+class Variables(dict):
+    """Plugin variables; counts changes so @variable patterns know to recompile."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.version = 0
+
+    def __setitem__(self, k, v):
+        if self.get(k) != v:
+            self.version += 1
+        super().__setitem__(k, v)
+
+    def __delitem__(self, k):
+        self.version += 1
+        super().__delitem__(k)
+
+    def pop(self, k, *default):
+        if k in self:
+            self.version += 1
+        return super().pop(k, *default)
+
+    def update(self, *a, **k):
+        self.version += 1
+        super().update(*a, **k)
+
+    def clear(self):
+        self.version += 1
+        super().clear()
+
+
 # ------------------------------------------------------------------- items
 class Matchable:
     KIND = "item"
@@ -91,6 +121,7 @@ class Matchable:
         self.d = dict(d)
         self.name = d.get("name") or ""
         self._rx = None
+        self._var_version = -1
         self.compile()
 
     def __getattr__(self, k):
@@ -102,6 +133,9 @@ class Matchable:
     def compile(self):
         pat = self.d.get("match", "")
         if self.d.get("expand_variables"):
+            # MUSHclient expands @variables when matching, not when the trigger is
+            # made: MUSH-Z sets them after importing the triggers that use them.
+            self._var_version = self.plugin.variables.version
             pat = self.plugin.expand_vars(pat, regex=bool(self.d.get("regexp")))
         src = to_pcre(pat) if self.d.get("regexp") else wildcard_to_regex(pat)
         flags = re.IGNORECASE if self.d.get("ignore_case") else 0
@@ -115,7 +149,11 @@ class Matchable:
             self._rx = None
 
     def match(self, text: str):
-        if self._rx is None or not self.d.get("enabled"):
+        if not self.d.get("enabled"):
+            return None
+        if self.d.get("expand_variables") and self._var_version != self.plugin.variables.version:
+            self.compile()
+        if self._rx is None:
             return None
         return self._rx.search(text)
 
@@ -182,7 +220,7 @@ class Plugin:
         self.triggers: "OrderedDict[str, Trigger]" = OrderedDict()
         self.aliases: "OrderedDict[str, Alias]" = OrderedDict()
         self.timers: "OrderedDict[str, Timer]" = OrderedDict()
-        self.variables: dict[str, str] = {}
+        self.variables: Variables = Variables()
         self._anon = 0
         self._sorted_triggers: list[Trigger] | None = None
         self._sorted_aliases: list[Alias] | None = None
@@ -317,6 +355,7 @@ class Host:
         self._rex: dict[int, re.Pattern] = {}
         self._in_execute = 0
         self._rex_ids: dict[tuple, int] = {}
+        self._simulate_depth = 0
         # MSP sound downloads (server-supplied URLs) may only come from here
         self.download_domains = ["alteraeon.com"]
         # UI hooks, replaced by the app
@@ -1340,8 +1379,23 @@ class Host:
         return E_OK
 
     def simulate(self, text: str):
-        for line in text.split("\n"):
-            self.receive_line(line)
+        # Scripts may Simulate() from inside a trigger; a pattern that matches its
+        # own output would otherwise loop until Python's stack runs out.
+        if self._simulate_depth >= 8:
+            log.warning("Simulate nested too deeply; dropped %r", text[:80])
+            return
+        self._simulate_depth += 1
+        try:
+            # MUSH-Z writes Simulate("%1\\r\\n") inside trigger XML, which reaches
+            # Lua as a literal backslash-r backslash-n; treat it as the newline it means.
+            text = re.sub(r"(?:\\r)?\\n$", "\n", text)
+            lines = text.replace("\r", "").split("\n")
+            if len(lines) > 1 and lines[-1] == "":
+                lines.pop()           # "text\r\n" is one line, not two
+            for line in lines:
+                self.receive_line(line)
+        finally:
+            self._simulate_depth -= 1
 
     def notepad(self, title: str, text: str, append: bool):
         self.notepads[title] = (self.notepads.get(title, "") if append else "") + text

@@ -7,6 +7,8 @@ Keys inside the game:
   Up/Down, dot-1/dot-4 chords   review game output a line at a time
   Home / End             first / last line of the output
   C-chord                read the output line under review
+  Dot-3 / dot-6 chords   previous / next character of that line (3-6 chord reads it)
+  Dot-2 / dot-5 chords   previous / next word of that line (2-5 chord reads it)
   7-chord / 8-chord      older / newer typed commands
   Letter with dot 8      MUSH-Z's Alt+letter keys (Alt+H = speak HP, Alt+I/J/K/L = walk...)
   QWERTY F-keys          MUSH-Z's F-key macros, with Shift/Ctrl/Alt as on Windows
@@ -20,6 +22,7 @@ from __future__ import annotations
 import curses
 import logging
 import queue
+import re
 import threading
 from gettext import gettext
 
@@ -108,6 +111,36 @@ class GameDialog(dialogs.InputDialog):
     def on_LineRead(self) -> bool:
         return self.ui.review(0)
 
+    # Dot-3 / dot-6 chords: character, dot-2 / dot-5 chords: word, and the
+    # 3-6 / 2-5 chords read them. With an empty input line (or while reviewing)
+    # they move through the output line under review; otherwise they edit the field.
+    def _reviewing(self) -> bool:
+        return self.ui.review_pos is not None or not self.field_as_text()
+
+    def on_CharPrev(self) -> bool:
+        return self.ui.review_char(-1) if self._reviewing() else super().on_CharPrev()
+
+    def on_CharNext(self) -> bool:
+        return self.ui.review_char(1) if self._reviewing() else super().on_CharNext()
+
+    def on_CharRead(self) -> bool:
+        return self.ui.review_char(0) if self._reviewing() else super().on_CharRead()
+
+    def on_CharDescribe(self) -> bool:
+        return self.ui.review_char(0) if self._reviewing() else super().on_CharDescribe()
+
+    def on_WordPrev(self) -> bool:
+        return self.ui.review_word(-1) if self._reviewing() else super().on_WordPrev()
+
+    def on_WordNext(self) -> bool:
+        return self.ui.review_word(1) if self._reviewing() else super().on_WordNext()
+
+    def on_WordRead(self) -> bool:
+        return self.ui.review_word(0) if self._reviewing() else super().on_WordRead()
+
+    def on_WordSpell(self) -> bool:
+        return self.ui.review_word(0, spell=True) if self._reviewing() else super().on_WordSpell()
+
     # -- command history on 7-chord / 8-chord ----------------------------
     def on_Prev(self) -> bool:
         return dialogs.InputDialog.on_LinePrev(self)
@@ -117,6 +150,8 @@ class GameDialog(dialogs.InputDialog):
 
     # -- MUSH-Z keys -------------------------------------------------------
     def on_Key(self, key) -> bool:
+        if isinstance(key, str) and len(key) == 1 and key.isprintable():
+            self.ui.review_pos = None        # typing goes back to live output
         if isinstance(key, int) and curses.KEY_F1 <= key <= curses.KEY_F0 + 60:
             n = key - curses.KEY_F0
             name = _FKEY_PREFIX[(n - 1) // 12] + f"f{(n - 1) % 12 + 1}"
@@ -142,6 +177,7 @@ class BTSpeakUI:
         self.app = None
         self.lines: list[str] = []
         self.review_pos: int | None = None    # None = following new output
+        self.review_col = 0                   # character position within the reviewed line
         self.skip = ""
         self._batch: list[str] = []
         self._batch_handle = None
@@ -244,7 +280,57 @@ class BTSpeakUI:
             host.playRejectedAction()
             new = max(0, min(len(self.lines) - 1, new))
         self.review_pos = new
+        if step:
+            self.review_col = 0
         host.say_brl(self.lines[new] or gettext("blank"), immediate=True)
+        return True
+
+    def _review_line(self) -> str | None:
+        """The line under review, starting review on the newest line if needed."""
+        if not self.lines:
+            return None
+        if self.review_pos is None:
+            self.review_pos = len(self.lines) - 1
+            self.review_col = 0
+        return self.lines[self.review_pos]
+
+    def review_char(self, step: int) -> bool:
+        line = self._review_line()
+        if not line:
+            host.playRejectedAction()
+            return True
+        col = min(self.review_col, len(line) - 1)
+        if step:
+            new = col + step
+            if new < 0 or new >= len(line):
+                host.playRejectedAction()
+                new = col
+            col = new
+        self.review_col = col
+        host.say(_char_name(line[col]), immediate=True)
+        return True
+
+    def review_word(self, step: int, spell: bool = False) -> bool:
+        line = self._review_line()
+        if not line:
+            host.playRejectedAction()
+            return True
+        starts = [m.start() for m in re.finditer(r"\S+", line)]
+        if not starts:
+            host.say(gettext("blank"), immediate=True)
+            return True
+        col = min(self.review_col, len(line) - 1)
+        # index of the word the cursor is in (or the last one before it)
+        idx = max(0, sum(1 for st in starts if st <= col) - 1)
+        if step:
+            new = idx + step
+            if new < 0 or new >= len(starts):
+                host.playRejectedAction()
+                new = idx
+            idx = new
+        self.review_col = starts[idx]
+        word = re.match(r"\S+", line[starts[idx]:]).group(0)
+        host.say(" ".join(_char_name(c) for c in word) if spell else word, immediate=True)
         return True
 
     def review_top(self) -> bool:
@@ -339,6 +425,22 @@ class BTSpeakUI:
             if str(k) == picked.key:
                 return k
         return None
+
+
+_CHAR_NAMES = {
+    " ": "space", ".": "dot", ",": "comma", "'": "apostrophe", '"': "quote",
+    "!": "exclamation", "?": "question", ":": "colon", ";": "semicolon", "-": "dash",
+    "(": "left paren", ")": "right paren", "[": "left bracket", "]": "right bracket",
+    "*": "star", "/": "slash", "\\": "backslash", "&": "and", "%": "percent",
+    "#": "number", "@": "at", "+": "plus", "=": "equals", "<": "less", ">": "greater",
+    "_": "underline", "|": "bar", "~": "tilde", "$": "dollar", "^": "caret",
+}
+
+
+def _char_name(ch: str) -> str:
+    if ch.isupper():
+        return f"cap {ch}"
+    return _CHAR_NAMES.get(ch, ch)
 
 
 def _call_on_loop(loop, fn, *args, timeout: float = 5):

@@ -67,11 +67,15 @@ downloads what's missing or newer.
 | Dot-1 / dot-4 chords, nav keys | Previous / next line of game output |
 | Dots 1-2-3 / 4-5-6 chords | First / last line of output |
 | C-chord | Read the output line under review |
+| Dot-3 / dot-6 chords, 3-6 chord | Previous / next / current character of that line |
+| Dot-2 / dot-5 chords, 2-5 chord | Previous / next / current word of that line |
 | 7-chord / 8-chord | Older / newer typed commands |
 | Letter with dot 8 | MUSH-Z's Alt+letter keys (H hit points, M mana, I/J/K/L walk...) |
 | F-keys on a QWERTY keyboard | MUSH-Z's F-key macros, Shift/Ctrl/Alt as on Windows |
 | M-chord | Alter Aeon menu: every MUSH-Z key command by name, volume, sound updates, reconnect, quit |
 
+The character and word keys review the game output while the input line is
+empty; once you've typed something they move through what you typed instead.
 New game text is spoken as it arrives. While you review older lines, new
 lines are kept quiet (sounds still play); End or Enter goes back to live.
 Typing a command cuts off any speech still queued.
